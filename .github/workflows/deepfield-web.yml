@@ -1,0 +1,70 @@
+name: Build DEEPFIELD web candidate
+on:
+  push:
+    branches: [deepfield-web]
+    paths: [DEEPFIELD_V0.8_Web_Candidate.zip]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    if: github.ref == 'refs/heads/deepfield-web'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install matching Godot editor and templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=4.5.1
+          base="https://github.com/godotengine/godot-builds/releases/download/${version}-stable"
+          curl -fL --retry 3 "$base/Godot_v${version}-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/editor.zip"
+          curl -fL --retry 3 "$base/Godot_v${version}-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          unzip -q "$RUNNER_TEMP/editor.zip" -d "$RUNNER_TEMP/godot"
+          unzip -q "$RUNNER_TEMP/templates.tpz" -d "$RUNNER_TEMP/templates"
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv "$RUNNER_TEMP/templates/templates" "$HOME/.local/share/godot/export_templates/${version}.stable"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v${version}-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${version}-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Export actual DEEPFIELD project
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -q DEEPFIELD_V0.8_Web_Candidate.zip -d "$RUNNER_TEMP/deepfield-src"
+          src="$RUNNER_TEMP/deepfield-src/DEEPFIELD_V0.8_Web"
+          mkdir -p static/deepfield
+          "$GODOT" --headless --path "$src" --editor --import --quit 2>&1 | tee "$RUNNER_TEMP/deepfield-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/deepfield-import.log"; then exit 1; fi
+          "$GODOT" --headless --path "$src" --export-release Web "$GITHUB_WORKSPACE/static/deepfield/index.html" 2>&1 | tee "$RUNNER_TEMP/deepfield-export.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|Export failed' "$RUNNER_TEMP/deepfield-export.log"; then exit 1; fi
+          for ext in html js wasm pck; do test -s "static/deepfield/index.$ext"; done
+      - name: Browser startup smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --prefix "$RUNNER_TEMP/deepfield-browser" playwright@1.51.1
+          "$RUNNER_TEMP/deepfield-browser/node_modules/.bin/playwright" install --with-deps chromium
+          python3 -m http.server 8765 --directory static/deepfield > "$RUNNER_TEMP/deepfield-server.log" 2>&1 &
+          export NODE_PATH="$RUNNER_TEMP/deepfield-browser/node_modules"
+          node deepfield-integration/smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deepfield-web-validation
+          path: |
+            static/deepfield/
+            ${{ runner.temp }}/deepfield-*.log
+            ${{ runner.temp }}/deepfield-smoke.png
+      - name: Add only DEEPFIELD to existing Games section
+        run: python3 deepfield-integration/add_card.py
+      - name: Stage tested export on isolated branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add static/deepfield templates/home.html
+          git diff --cached --quiet && exit 0
+          git commit -m "Add DEEPFIELD V0.8 browser build and Games card"
+          git push origin HEAD:deepfield-web
