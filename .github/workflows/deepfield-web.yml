@@ -2,14 +2,14 @@ name: Build DEEPFIELD web candidate
 on:
   push:
     branches: [deepfield-web]
-    paths: [DEEPFIELD_V0.8_Web_Candidate.zip]
+    paths: [DEEPFIELD_V0.8_Web_Candidate.zip, '.github/workflows/deepfield-web.yml', 'deepfield-integration/smoke.cjs']
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
   build:
     if: github.ref == 'refs/heads/deepfield-web'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
