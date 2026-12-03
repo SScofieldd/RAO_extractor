@@ -1,0 +1,75 @@
+name: Build Transpooling web candidate
+on:
+  push:
+    branches: [transpooling-web]
+    paths: [Transpooling_Animator_Web_Candidate.zip, song-1.mp3, song-2.mp3, song-3.mp3, '.github/workflows/transpooling-web.yml', 'transpooling-integration/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    if: github.ref == 'refs/heads/transpooling-web'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify all four uploaded files exist
+        run: |
+          for f in Transpooling_Animator_Web_Candidate.zip song-1.mp3 song-2.mp3 song-3.mp3; do test -s "$f" || { echo "::error::Missing $f; upload all four files"; exit 1; }; done
+          command -v ffmpeg && command -v ffprobe || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+      - name: Install matching Godot editor and templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=4.5.1
+          base="https://github.com/godotengine/godot-builds/releases/download/${version}-stable"
+          curl -fL --retry 3 "$base/Godot_v${version}-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/editor.zip"
+          curl -fL --retry 3 "$base/Godot_v${version}-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          unzip -q "$RUNNER_TEMP/editor.zip" -d "$RUNNER_TEMP/godot"
+          unzip -q "$RUNNER_TEMP/templates.tpz" -d "$RUNNER_TEMP/templates"
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv "$RUNNER_TEMP/templates/templates" "$HOME/.local/share/godot/export_templates/${version}.stable"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v${version}-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${version}-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Export actual Transpooling project
+        shell: bash
+        run: |
+          set -euo pipefail
+          unzip -q Transpooling_Animator_Web_Candidate.zip -d "$RUNNER_TEMP/transpooling-src"
+          src="$RUNNER_TEMP/transpooling-src/Transpooling_Animator_Web"
+          mkdir -p static/transpooling
+          python3 transpooling-integration/prepare_music.py "$src"
+          "$GODOT" --headless --path "$src" --editor --import --quit 2>&1 | tee "$RUNNER_TEMP/transpooling-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/transpooling-import.log"; then exit 1; fi
+          "$GODOT" --headless --path "$src" --export-release Web "$GITHUB_WORKSPACE/static/transpooling/index.html" 2>&1 | tee "$RUNNER_TEMP/transpooling-export.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|Export failed' "$RUNNER_TEMP/transpooling-export.log"; then exit 1; fi
+          for ext in html js wasm pck; do test -s "static/transpooling/index.$ext"; done
+      - name: Browser startup smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --prefix "$RUNNER_TEMP/transpooling-browser" playwright@1.51.1
+          "$RUNNER_TEMP/transpooling-browser/node_modules/.bin/playwright" install --with-deps chromium
+          python3 -m http.server 8765 --directory static/transpooling > "$RUNNER_TEMP/transpooling-server.log" 2>&1 &
+          export NODE_PATH="$RUNNER_TEMP/transpooling-browser/node_modules"
+          node transpooling-integration/smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: transpooling-web-validation
+          path: |
+            static/transpooling/
+            ${{ runner.temp }}/transpooling-*.log
+            ${{ runner.temp }}/transpooling-smoke.png
+      - name: Add only Transpooling to existing Games section
+        run: python3 transpooling-integration/add_card.py
+      - name: Stage tested export on isolated branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add static/transpooling templates/home.html
+          git diff --cached --quiet && exit 0
+          git commit -m "Add Transpooling V1.4.1 browser build and Games card"
+          git push origin HEAD:transpooling-web
