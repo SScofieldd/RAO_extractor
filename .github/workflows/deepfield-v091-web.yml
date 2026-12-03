@@ -2,7 +2,7 @@ name: Build and publish DEEPFIELD V0.9.1
 on:
   push:
     branches: [deepfield-v091-web]
-    paths: [DEEPFIELD_V0.9.1_Web_Candidate.zip, '.github/workflows/deepfield-v091-web.yml', 'deepfield-integration/add_card.py', 'deepfield-integration/smoke.cjs']
+    paths: [DEEPFIELD_V0.9.1_Web_Candidate.zip, '.github/workflows/deepfield-v091-web.yml', 'deepfield-integration/add_card.py', 'deepfield-integration/smoke.cjs', 'deepfield-integration/fix_web.py']
   workflow_dispatch:
 permissions:
   contents: write
@@ -34,6 +34,7 @@ jobs:
           unzip -q DEEPFIELD_V0.9.1_Web_Candidate.zip -d "$RUNNER_TEMP/deepfield-src"
           src="$RUNNER_TEMP/deepfield-src/DEEPFIELD_V0.9.1_Web"
           test -f "$src/project.godot"
+          python3 deepfield-integration/fix_web.py "$src"
           rm -rf static/deepfield
           mkdir -p static/deepfield
           "$GODOT" --headless --path "$src" --editor --import --quit 2>&1 | tee "$RUNNER_TEMP/deepfield-import.log"
