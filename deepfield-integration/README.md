@@ -1,0 +1,2 @@
+# DEEPFIELD V0.9.1 web deployment
+Upload DEEPFIELD_V0.9.1_Web_Candidate.zip unchanged to the root of deepfield-v091-web. GitHub Actions builds with Godot 4.5.1, runs a Chromium startup and five-mode smoke test, captures 1366x768 and 1920x1080 screenshots, and publishes only static/deepfield and the existing DEEPFIELD version label to main if validation succeeds. The other portfolio content, including Transpooling, stays unchanged. Render auto-deployment depends on existing service settings. Full gameplay, visual quality, FPS and fullscreen interaction require manual testing.
