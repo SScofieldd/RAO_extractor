@@ -19,7 +19,7 @@ const assert=require("node:assert/strict");
   await page.goto("http://127.0.0.1:8765/index.html",{waitUntil:"load",timeout:120000});
   const deadline=Date.now()+120000;while(!ready&&Date.now()<deadline&&!errors.length)await page.waitForTimeout(500);
   assert(ready,errors.join("; ")||"Scene not initialized");
-  await page.locator("canvas").focus();
+  await page.locator("#canvas").focus();
   for(let i=0;i<5;i++){await page.keyboard.press("Semicolon");await page.waitForTimeout(1000);}
   assert.equal(modes.size,5,"Five mode transitions");
   await page.keyboard.press("Home");
