@@ -14,7 +14,7 @@ const assert=require("node:assert/strict");
    window.__endSpeech=()=>{const r=window.__mockRec;window.__mockRec=null;r?.onend?.();};
   });
   let ready=false;const modes=new Set(),errors=[],reached=[];
-  page.on("console",m=>{const s=m.text();console.log(s);if(s.includes("DEEPFIELD V1.1 | ROV, construction, pipelay and risers initialized"))ready=true;const mode=s.match(/DEEPFIELD mode: (\d)/);if(mode)modes.add(Number(mode[1]));if(/SCRIPT ERROR|Parse Error|Failed to load script|Shader compilation failed/.test(s))errors.push(s);if(s.includes("DEEPFIELD voice target reached:"))reached.push(s);});
+  page.on("console",m=>{const s=m.text();console.log(s);if(s.includes("DEEPFIELD V1.2 | ROV, construction, pipelay and risers initialized"))ready=true;const mode=s.match(/DEEPFIELD mode: (\d)/);if(mode)modes.add(Number(mode[1]));if(/SCRIPT ERROR|Parse Error|Failed to load script|Shader compilation failed/.test(s))errors.push(s);if(s.includes("DEEPFIELD voice target reached:"))reached.push(s);});
   page.on("pageerror",e=>errors.push(e.message));
   await page.goto("http://127.0.0.1:8765/index.html",{waitUntil:"load",timeout:120000});
   const deadline=Date.now()+120000;while(!ready&&Date.now()<deadline&&!errors.length)await page.waitForTimeout(500);

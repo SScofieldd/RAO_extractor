@@ -1,0 +1,114 @@
+name: Build and publish DEEPFIELD V1.2
+on:
+  push:
+    branches: [deepfield-v12-gesture]
+    paths: [DEEPFIELD_V1.2_Web_Candidate.zip, '.github/workflows/deepfield-v12-gesture.yml', 'deepfield-integration/add_card.py', 'deepfield-integration/smoke.cjs', 'deepfield-integration/parser_test.cjs', 'deepfield-integration/gesture_smoke.cjs']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    if: github.ref == 'refs/heads/deepfield-v12-gesture'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install matching Godot editor and templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=4.5.1
+          base="https://github.com/godotengine/godot-builds/releases/download/${version}-stable"
+          curl -fL --retry 3 "$base/Godot_v${version}-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/editor.zip"
+          curl -fL --retry 3 "$base/Godot_v${version}-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          unzip -q "$RUNNER_TEMP/editor.zip" -d "$RUNNER_TEMP/godot"
+          unzip -q "$RUNNER_TEMP/templates.tpz" -d "$RUNNER_TEMP/templates"
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv "$RUNNER_TEMP/templates/templates" "$HOME/.local/share/godot/export_templates/${version}.stable"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v${version}-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${version}-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Export actual DEEPFIELD project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s DEEPFIELD_V1.2_Web_Candidate.zip
+          unzip -q DEEPFIELD_V1.2_Web_Candidate.zip -d "$RUNNER_TEMP/deepfield-src"
+          src="$RUNNER_TEMP/deepfield-src/DEEPFIELD_V1.2_Web"
+          test -f "$src/project.godot"
+          rm -rf static/deepfield
+          mkdir -p static/deepfield
+          "$GODOT" --headless --path "$src" --editor --import --quit 2>&1 | tee "$RUNNER_TEMP/deepfield-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/deepfield-import.log"; then exit 1; fi
+          "$GODOT" --headless --path "$src" --export-release Web "$GITHUB_WORKSPACE/static/deepfield/index.html" 2>&1 | tee "$RUNNER_TEMP/deepfield-export.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|Export failed' "$RUNNER_TEMP/deepfield-export.log"; then exit 1; fi
+          for ext in html js wasm pck; do test -s "static/deepfield/index.$ext"; done
+          node --check "$src/voice.js"
+          node deepfield-integration/parser_test.cjs "$src/voice.js"
+          cp "$src/voice.js" static/deepfield/voice.js
+          node --check "$src/gesture.js"
+          node "$src/gesture_test.cjs"
+          cp "$src/gesture.js" static/deepfield/gesture.js
+          cp "$src/gesture_test.cjs" "$RUNNER_TEMP/gesture_test.cjs"
+          cp "$src/gesture.js" "$RUNNER_TEMP/gesture.js"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("static/deepfield/index.html")
+          s=p.read_text()
+          import re
+          s,n=re.subn(r'(<body[^>]*>)',r'\1<script src="voice.js"></script><script src="gesture.js"></script>',s,count=1)
+          assert n==1
+          # Voice script needs body; insert after canvas so Godot retains its original DOM.
+          p.write_text(s)
+          PY
+      - name: Browser startup smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --prefix "$RUNNER_TEMP/deepfield-browser" playwright@1.51.1
+          "$RUNNER_TEMP/deepfield-browser/node_modules/.bin/playwright" install --with-deps chromium
+          python3 -m http.server 8765 --directory static/deepfield > "$RUNNER_TEMP/deepfield-server.log" 2>&1 &
+          export NODE_PATH="$RUNNER_TEMP/deepfield-browser/node_modules"
+          node deepfield-integration/smoke.cjs
+          node deepfield-integration/gesture_smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deepfield-v12-gesture-validation
+          path: |
+            static/deepfield/
+            ${{ runner.temp }}/deepfield-*.log
+            ${{ runner.temp }}/deepfield-*.png
+      - name: Update existing DEEPFIELD version only
+        run: python3 deepfield-integration/add_card.py
+      - name: Stage tested export on isolated branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add static/deepfield templates/home.html
+          git diff --cached --quiet && exit 0
+          git commit -m "Stage validated DEEPFIELD V1.2 browser build"
+          git push origin HEAD:deepfield-v12-gesture
+
+      - name: Publish validated game and version label only
+        shell: bash
+        run: |
+          set -euo pipefail
+          tested="$(git rev-parse HEAD)"
+          git fetch origin main
+          git checkout --detach FETCH_HEAD
+          git restore --source="$tested" --staged --worktree -- static/deepfield
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("templates/home.html")
+          s=p.read_bytes()
+          old=b"DEEPFIELD V1.1 &middot; 3D OPEN WORLD"
+          new=b"DEEPFIELD V1.2 &middot; 3D OPEN WORLD"
+          assert s.count(old)==1, "Unexpected existing version; stop rather than overwrite"
+          p.write_bytes(s.replace(old,new,1))
+          PY
+          git add templates/home.html
+          git diff --cached --name-only | python3 -c 'import sys; paths=sys.stdin.read().splitlines(); assert paths and all(p.startswith("static/deepfield/") or p=="templates/home.html" for p in paths), paths'
+          git commit -m "Publish tested DEEPFIELD V1.2 ROV Pilot Edition"
+          git push origin HEAD:main
