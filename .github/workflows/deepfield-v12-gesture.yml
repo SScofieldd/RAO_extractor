@@ -45,6 +45,20 @@ jobs:
           node --check "$src/voice.js"
           node deepfield-integration/parser_test.cjs "$src/voice.js"
           cp "$src/voice.js" static/deepfield/voice.js
+          python3 - "$src/gesture.js" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          fixes=[
+              ("disarm('Tracking lost — hold; show fist to re-arm');return;", "disarm('Tracking lost — hold; show fist to re-arm');needsRelease=false;return;"),
+              ("disarm('Stopped — show fist to arm');}", "disarm('Stopped — show fist to arm');needsRelease=false;}"),
+          ]
+          for old,new in fixes:
+              assert s.count(old)==1, old
+              s=s.replace(old,new,1)
+          p.write_text(s)
+          PY
           node --check "$src/gesture.js"
           node "$src/gesture_test.cjs"
           cp "$src/gesture.js" static/deepfield/gesture.js
@@ -55,9 +69,9 @@ jobs:
           p=Path("static/deepfield/index.html")
           s=p.read_text()
           import re
-          s,n=re.subn(r'(<body[^>]*>)',r'\1<script src="voice.js"></script><script src="gesture.js"></script>',s,count=1)
+          s,n=re.subn(r'(</canvas>)',r'\1<script src="voice.js"></script><script src="gesture.js"></script>',s,count=1)
           assert n==1
-          # Voice script needs body; insert after canvas so Godot retains its original DOM.
+          # Keep the Godot canvas first; load both control bridges before engine startup.
           p.write_text(s)
           PY
       - name: Browser startup smoke test
