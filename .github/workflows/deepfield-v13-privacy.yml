@@ -1,0 +1,100 @@
+name: Validate DEEPFIELD V1.3 privacy preview
+on:
+  push:
+    branches: [deepfield-v13-privacy]
+    paths: ['.github/workflows/deepfield-v13-privacy.yml', 'deepfield-privacy/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.ref == 'refs/heads/deepfield-v13-privacy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install matching Godot editor and templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=4.5.1
+          base="https://github.com/godotengine/godot-builds/releases/download/${version}-stable"
+          curl -fL --retry 3 "$base/Godot_v${version}-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/editor.zip"
+          curl -fL --retry 3 "$base/Godot_v${version}-stable_export_templates.tpz" -o "$RUNNER_TEMP/templates.tpz"
+          unzip -q "$RUNNER_TEMP/editor.zip" -d "$RUNNER_TEMP/godot"
+          unzip -q "$RUNNER_TEMP/templates.tpz" -d "$RUNNER_TEMP/templates"
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv "$RUNNER_TEMP/templates/templates" "$HOME/.local/share/godot/export_templates/${version}.stable"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v${version}-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v${version}-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Export actual DEEPFIELD project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s DEEPFIELD_V1.2_Web_Candidate.zip
+          unzip -q DEEPFIELD_V1.2_Web_Candidate.zip -d "$RUNNER_TEMP/deepfield-src"
+          src="$RUNNER_TEMP/deepfield-src/DEEPFIELD_V1.2_Web"
+          test -f "$src/project.godot"
+          python3 - "$src" <<'PY'
+          from pathlib import Path
+          import sys
+          root=Path(sys.argv[1])
+          for p in root.rglob("*"):
+              if p.suffix in (".gd",".godot",".tscn",".tres"):
+                  s=p.read_text(encoding="utf-8")
+                  if "V1.2" in s:p.write_text(s.replace("V1.2","V1.3"))
+          PY
+          cp deepfield-privacy/voice.js deepfield-privacy/gesture.js "$src/"
+          rm -rf static/deepfield
+          mkdir -p static/deepfield
+          "$GODOT" --headless --path "$src" --editor --import --quit 2>&1 | tee "$RUNNER_TEMP/deepfield-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/deepfield-import.log"; then exit 1; fi
+          "$GODOT" --headless --path "$src" --export-release Web "$GITHUB_WORKSPACE/static/deepfield/index.html" 2>&1 | tee "$RUNNER_TEMP/deepfield-export.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|Export failed' "$RUNNER_TEMP/deepfield-export.log"; then exit 1; fi
+          for ext in html js wasm pck; do test -s "static/deepfield/index.$ext"; done
+          node --check "$src/voice.js"
+          node deepfield-integration/parser_test.cjs "$src/voice.js"
+          cp "$src/voice.js" static/deepfield/voice.js
+          node --check "$src/gesture.js"
+          node "$src/gesture_test.cjs"
+          cp "$src/gesture.js" static/deepfield/gesture.js
+          cp deepfield-privacy/privacy.js static/deepfield/privacy.js
+          node --check static/deepfield/privacy.js
+          mkdir -p "$RUNNER_TEMP/mp-package" static/deepfield/vendor/mediapipe
+          npm pack @mediapipe/tasks-vision@0.10.21 --pack-destination "$RUNNER_TEMP/mp-package"
+          tar -xzf "$RUNNER_TEMP/mp-package/"*.tgz -C "$RUNNER_TEMP/mp-package"
+          cp -a "$RUNNER_TEMP/mp-package/package/." static/deepfield/vendor/mediapipe/
+          test -s static/deepfield/vendor/mediapipe/vision_bundle.mjs
+          curl -fL --retry 3 https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task -o static/deepfield/vendor/mediapipe/hand_landmarker.task
+          test -s static/deepfield/vendor/mediapipe/hand_landmarker.task
+          cp "$src/gesture_test.cjs" "$RUNNER_TEMP/gesture_test.cjs"
+          cp "$src/gesture.js" "$RUNNER_TEMP/gesture.js"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("static/deepfield/index.html")
+          s=p.read_text()
+          import re
+          s,n=re.subn(r'(</canvas>)',r'\1<script src="privacy.js"></script><script src="voice.js"></script><script src="gesture.js"></script>',s,count=1)
+          assert n==1
+          # Keep the Godot canvas first; load both control bridges before engine startup.
+          s=s.replace("<head>", """<head><meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob:; object-src 'none'; base-uri 'self'">""",1)
+          p.write_text(s)
+          PY
+      - name: Browser startup smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --prefix "$RUNNER_TEMP/deepfield-browser" playwright@1.51.1
+          "$RUNNER_TEMP/deepfield-browser/node_modules/.bin/playwright" install --with-deps chromium
+          python3 -m http.server 8765 --directory static/deepfield > "$RUNNER_TEMP/deepfield-server.log" 2>&1 &
+          export NODE_PATH="$RUNNER_TEMP/deepfield-browser/node_modules"
+          node deepfield-privacy/smoke.cjs
+          node deepfield-privacy/gesture_smoke.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deepfield-v13-privacy-validation
+          path: |
+            static/deepfield/
+            ${{ runner.temp }}/deepfield-*.log
+            ${{ runner.temp }}/deepfield-*.png
