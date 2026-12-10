@@ -1,0 +1,63 @@
+name: Build Transpooling V1.5 desktop prototype
+on:
+  push:
+    branches: [transpooling-v15-physics]
+    paths: ['transpooling-v15/**', '.github/workflows/transpooling-v15.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare isolated Godot project
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v15"
+          unzip -q Transpooling_Animator_Web_Candidate.zip -d "$RUNNER_TEMP/v15"
+          src="$RUNNER_TEMP/v15/Transpooling_Animator_Web"
+          python3 transpooling-integration/upgrade_lighting.py "$src"
+          cp transpooling-v15/elastic_rod.gd transpooling-v15/rod_test.gd "$src/"
+          python3 transpooling-v15/upgrade.py "$src"
+          cp transpooling-v15/README.md "$src/README_V1.5.md"
+          # Desktop test package uses the original demo audio; no commercial tracks redistributed.
+          cp "$src/music/offshore_grooves.ogg" "$src/music/song-1.ogg"
+          printf '["Original demo","Unavailable in test build","Unavailable in test build"]' > "$src/music/playlist.json"
+          echo "SRC=$src" >> "$GITHUB_ENV"
+      - name: Package desktop source
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          cp -a "$SRC" "$RUNNER_TEMP/package/Transpooling_Animator_V1.5"
+          cd "$RUNNER_TEMP/package"
+          zip -qr "$RUNNER_TEMP/Transpooling_Animator_V1.5_Prototype.zip" Transpooling_Animator_V1.5
+      - name: Install Godot 4.5.1
+        run: |
+          curl -fL --retry 3 "https://github.com/godotengine/godot-builds/releases/download/4.5.1-stable/Godot_v4.5.1-stable_linux.x86_64.zip" -o "$RUNNER_TEMP/editor.zip"
+          unzip -q "$RUNNER_TEMP/editor.zip" -d "$RUNNER_TEMP/godot"
+          chmod +x "$RUNNER_TEMP/godot/Godot_v4.5.1-stable_linux.x86_64"
+          echo "GODOT=$RUNNER_TEMP/godot/Godot_v4.5.1-stable_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Import and compile
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --path "$SRC" --editor --import --quit 2>&1 | tee "$RUNNER_TEMP/v15-import.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/v15-import.log"; then exit 1; fi
+      - name: Rod sanity tests
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --path "$SRC" --script res://rod_test.gd 2>&1 | tee "$RUNNER_TEMP/v15-rod.log"
+          if grep -E 'SCRIPT ERROR|ERROR:' "$RUNNER_TEMP/v15-rod.log"; then exit 1; fi
+      - name: Scene startup
+        run: |
+          set -o pipefail
+          "$GODOT" --headless --path "$SRC" --quit-after 120 2>&1 | tee "$RUNNER_TEMP/v15-scene.log"
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script' "$RUNNER_TEMP/v15-scene.log"; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Transpooling-V1.5-desktop-prototype
+          path: |
+            ${{ runner.temp }}/Transpooling_Animator_V1.5_Prototype.zip
+            ${{ runner.temp }}/v15-*.log
